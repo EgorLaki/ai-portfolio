@@ -19,3 +19,9 @@
 ollama pull qwen3:4b
 ollama pull bge-m3
 ```
+## Проверка поиска
+
+Запуск проверок:
+
+```powershell
+.\.venv\Scripts\python.exe evaluate.py

@@ -7,7 +7,7 @@ import gradio as gr
 
 CHAT_MODEL = "qwen3:4b"
 EMBED_MODEL = "bge-m3"
-MIN_SIMILARITY = 0.35
+MIN_SIMILARITY = 0.45
 
 
 def load_instructions():
@@ -79,19 +79,26 @@ def find_instruction(question):
         instruction_embeddings = get_embeddings(texts)
 
     question_embedding = get_embeddings([question])[0]
+    question_lower = question.lower()
+    assembly_hint = any(
+        word in question_lower
+        for word in ("похож", "замен", "вместо отсутств")
+    )
+
     matches = []
 
     for (title, body), document_embedding in zip(
         instructions, instruction_embeddings
     ):
         score = cosine_similarity(question_embedding, document_embedding)
-        matches.append((score, title, body))
+        ranking_score = score
 
-    score, title, body = max(matches)
+        if title == "Сборка заказа" and assembly_hint:
+            ranking_score += 0.20
 
-    if score < MIN_SIMILARITY:
-        return None
+        matches.append((ranking_score, score, title, body))
 
+    _, score, title, body = max(matches)
     return title, body, score
 
 
@@ -130,6 +137,10 @@ def respond(message, history):
             return "Не нашёл подходящую инструкцию в базе."
 
         title, instruction, score = result
+
+        if score < MIN_SIMILARITY:
+            return "Не нашёл подходящую инструкцию в базе."
+
         answer = ask_model(message, title, instruction)
 
         return (
@@ -139,7 +150,6 @@ def respond(message, history):
 
     except (URLError, TimeoutError, KeyError, json.JSONDecodeError):
         return "Не удалось связаться с Ollama. Проверь, что она запущена."
-
 
 demo = gr.ChatInterface(
     fn=respond,
@@ -152,4 +162,5 @@ demo = gr.ChatInterface(
     ],
 )
 
-demo.launch(server_name="127.0.0.1", share=False, inbrowser=True)
+if __name__ == "__main__":
+    demo.launch(server_name="127.0.0.1", share=False, inbrowser=True)
