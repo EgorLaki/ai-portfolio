@@ -1,4 +1,5 @@
 from pathlib import Path
+from functools import lru_cache
 from urllib.request import Request, urlopen
 from urllib.error import URLError
 import json
@@ -10,10 +11,7 @@ EMBED_MODEL = "bge-m3"
 MIN_SIMILARITY = 0.45
 
 
-def load_instructions():
-    text = Path(__file__).with_name("procedures.md").read_text(
-        encoding="utf-8"
-    )
+def parse_instructions(text):
     instructions = []
     title = None
     body = []
@@ -31,6 +29,11 @@ def load_instructions():
         instructions.append((title, "\n".join(body).strip()))
 
     return instructions
+
+
+def load_instructions(path=None):
+    source = Path(path) if path else Path(__file__).with_name("procedures.md")
+    return parse_instructions(source.read_text(encoding="utf-8"))
 
 
 def ollama_request(endpoint, payload):
@@ -53,6 +56,22 @@ def get_embeddings(texts):
     return result["embeddings"]
 
 
+@lru_cache(maxsize=8)
+def prepare_knowledge_base(text):
+    parsed_instructions = parse_instructions(text)
+    if not parsed_instructions:
+        raise ValueError(
+            "В файле не найдены разделы. Каждый раздел начните с заголовка ## Название."
+        )
+
+    texts = [f"{title}\n{body}" for title, body in parsed_instructions]
+    embeddings = get_embeddings(texts)
+    if len(embeddings) != len(parsed_instructions):
+        raise ValueError("Не удалось обработать все разделы файла инструкций.")
+
+    return parsed_instructions, embeddings
+
+
 def cosine_similarity(first, second):
     dot = sum(a * b for a, b in zip(first, second))
     first_length = math.sqrt(sum(value * value for value in first))
@@ -64,19 +83,21 @@ def cosine_similarity(first, second):
     return dot / (first_length * second_length)
 
 
-instructions = load_instructions()
-instruction_embeddings = None
+DEFAULT_INSTRUCTIONS_TEXT = Path(__file__).with_name("procedures.md").read_text(
+    encoding="utf-8"
+)
 
 
-def find_instruction(question):
-    global instruction_embeddings
+def find_instruction(question, procedures_text=None):
+    if not question or not question.strip():
+        return None
 
-    if instruction_embeddings is None:
-        texts = [
-            f"{title}\n{body}"
-            for title, body in instructions
-        ]
-        instruction_embeddings = get_embeddings(texts)
+    if procedures_text is None:
+        procedures_text = DEFAULT_INSTRUCTIONS_TEXT
+
+    selected_instructions, instruction_embeddings = prepare_knowledge_base(
+        procedures_text
+    )
 
     question_embedding = get_embeddings([question])[0]
     question_lower = question.lower()
@@ -93,7 +114,7 @@ def find_instruction(question):
     matches = []
 
     for (title, body), document_embedding in zip(
-        instructions, instruction_embeddings
+        selected_instructions, instruction_embeddings
     ):
         score = cosine_similarity(question_embedding, document_embedding)
         ranking_score = score
@@ -136,9 +157,18 @@ def ask_model(question, title, instruction):
     return result["message"]["content"]
 
 
-def respond(message, history):
+def respond(message, history, procedures_file=None):
     try:
-        result = find_instruction(message)
+        procedures_text = None
+        if procedures_file:
+            uploaded_path = Path(procedures_file)
+            if uploaded_path.suffix.lower() != ".md":
+                return "Загрузите файл инструкций в формате .md."
+            if uploaded_path.stat().st_size > 100_000:
+                return "Файл слишком большой. Максимальный размер — 100 КБ."
+            procedures_text = uploaded_path.read_text(encoding="utf-8")
+
+        result = find_instruction(message, procedures_text)
 
         if not result:
             return "Не нашёл подходящую инструкцию в базе."
@@ -157,17 +187,31 @@ def respond(message, history):
             f"Основание — инструкция:\n> {quoted_instruction}"
         )
 
+    except (OSError, UnicodeDecodeError):
+        return "Не удалось прочитать файл инструкций. Сохраните его в кодировке UTF-8."
     except (URLError, TimeoutError, KeyError, json.JSONDecodeError):
         return "Не удалось связаться с Ollama. Проверь, что она запущена."
+    except ValueError as error:
+        return str(error)
 
 demo = gr.ChatInterface(
     fn=respond,
     title="Помощник по инструкциям склада",
-    description="Отвечает по учебной базе процедур и указывает источник.",
+    description="Отвечает по учебной базе или по загруженному Markdown-файлу.",
+    additional_inputs=[
+        gr.File(
+            label="Файл инструкций (.md, необязательно)",
+            file_types=[".md"],
+            type="filepath",
+        )
+    ],
+    additional_inputs_accordion=gr.Accordion(
+        label="База инструкций", open=True
+    ),
     examples=[
-        "Что делать, если при приемке не совпало количество?",
-        "Что делать с поврежденным товаром?",
-        "Можно ли заменить товар при сборке заказа?",
+        ["Что делать, если при приемке не совпало количество?", None],
+        ["Что делать с поврежденным товаром?", None],
+        ["Можно ли заменить товар при сборке заказа?", None],
     ],
 )
 
