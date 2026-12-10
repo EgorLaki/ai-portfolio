@@ -80,9 +80,14 @@ def find_instruction(question):
 
     question_embedding = get_embeddings([question])[0]
     question_lower = question.lower()
+
     assembly_hint = any(
         word in question_lower
-        for word in ("похож", "замен", "вместо отсутств")
+        for word in ("похож", "замен", "вместо отсутств", "аналог", "нужного товара нет")
+    )
+    damage_hint = any(
+        word in question_lower
+        for word in ("поврежд", "дефект", "треснул", "треснула", "слом", "царап", "брак")
     )
 
     matches = []
@@ -94,6 +99,8 @@ def find_instruction(question):
         ranking_score = score
 
         if title == "Сборка заказа" and assembly_hint:
+            ranking_score += 0.20
+        if title == "Повреждённый товар" and damage_hint:
             ranking_score += 0.20
 
         matches.append((ranking_score, score, title, body))
