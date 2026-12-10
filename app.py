@@ -194,26 +194,80 @@ def respond(message, history, procedures_file=None):
     except ValueError as error:
         return str(error)
 
-demo = gr.ChatInterface(
-    fn=respond,
-    title="Помощник по инструкциям склада",
-    description="Отвечает по учебной базе или по загруженному Markdown-файлу.",
-    additional_inputs=[
-        gr.File(
-            label="Файл инструкций (.md, необязательно)",
-            file_types=[".md"],
-            type="filepath",
-        )
-    ],
-    additional_inputs_accordion=gr.Accordion(
-        label="База инструкций", open=True
-    ),
-    examples=[
-        ["Что делать, если при приемке не совпало количество?", None],
-        ["Что делать с поврежденным товаром?", None],
-        ["Можно ли заменить товар при сборке заказа?", None],
-    ],
-)
+
+def evaluate_search():
+    cases_path = Path(__file__).with_name("eval_cases.json")
+    cases = json.loads(cases_path.read_text(encoding="utf-8"))
+    if not cases:
+        return "В наборе пока нет вопросов для проверки."
+
+    passed = 0
+    failures = []
+
+    for case in cases:
+        result = find_instruction(case["question"])
+        if result:
+            title, _, score = result
+            predicted = title if score >= MIN_SIMILARITY else None
+        else:
+            score = 0.0
+            predicted = None
+
+        expected = case["expected_source"]
+        if predicted == expected:
+            passed += 1
+        else:
+            failures.append(
+                f"- «{case['question']}» — ожидалось: "
+                f"{expected or 'нет инструкции'}, получено: "
+                f"{predicted or 'нет инструкции'} (сходство: {score:.2f})"
+            )
+
+    percent = passed / len(cases) * 100
+    report = (
+        f"### Результат: {passed}/{len(cases)} ({percent:.0f}%)\n\n"
+        "Проверен выбор раздела или отказ от ответа на подготовленном "
+        "учебном наборе. Генерация и достоверность ответов модели не оцениваются."
+    )
+    if failures:
+        report += "\n\nОшибки:\n" + "\n".join(failures)
+    return report
+
+
+with gr.Blocks() as demo:
+    gr.ChatInterface(
+        fn=respond,
+        title="Помощник по инструкциям склада",
+        description="Отвечает по учебной базе или по загруженному Markdown-файлу.",
+        additional_inputs=[
+            gr.File(
+                label="Файл инструкций (.md, необязательно)",
+                file_types=[".md"],
+                type="filepath",
+            )
+        ],
+        additional_inputs_accordion=gr.Accordion(
+            label="База инструкций", open=True
+        ),
+        examples=[
+            ["Что делать, если при приемке не совпало количество?", None],
+            ["Что делать с поврежденным товаром?", None],
+            ["Можно ли заменить товар при сборке заказа?", None],
+        ],
+    )
+    gr.Markdown("## Проверка качества поиска")
+    gr.Markdown(
+        "Проверяет встроенную базу на подготовленных вопросах из "
+        "`eval_cases.json`. Загруженный файл и качество ответов модели "
+        "в этой проверке не оцениваются."
+    )
+    check_button = gr.Button("Проверить качество поиска")
+    evaluation_result = gr.Markdown()
+    check_button.click(
+        fn=evaluate_search,
+        inputs=[],
+        outputs=evaluation_result,
+    )
 
 if __name__ == "__main__":
     demo.launch(server_name="127.0.0.1", share=False, inbrowser=True)
