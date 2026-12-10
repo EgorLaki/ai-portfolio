@@ -149,10 +149,12 @@ def respond(message, history):
             return "Не нашёл подходящую инструкцию в базе."
 
         answer = ask_model(message, title, instruction)
+        quoted_instruction = "\n> ".join(instruction.splitlines())
 
         return (
             f"{answer}\n\n"
-            f"Источник: {title} · сходство поиска: {score:.2f}"
+            f"Источник: {title} · сходство поиска: {score:.2f}\n\n"
+            f"Основание — инструкция:\n> {quoted_instruction}"
         )
 
     except (URLError, TimeoutError, KeyError, json.JSONDecodeError):
